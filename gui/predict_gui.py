@@ -3,10 +3,13 @@ EMNIST Handwriting Recognition — Dark Neon UI (Smart Dynamic Bars)
 """
 
 import tkinter as tk
+from unicodedata import digit
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 import tensorflow as tf
 import os, math, tempfile
+from tkinter import filedialog
+import cv2
 
 # ─── Constants & Mapping ──────────────────────────────────────────────────────
 CLASSES = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -161,6 +164,7 @@ class App(tk.Tk):
         btn_row = tk.Frame(col, bg=BG)
         btn_row.pack(pady=10, fill="x")
         self._make_btn(btn_row, "⚡ PREDICT", self._predict, ACCENT, "white").pack(side="left", padx=(0, 8))
+        self._make_btn(btn_row,"IMPORT 🖼️", self._import_image, PANEL_BG,FG).pack(side="left", padx=(0, 8))
         self._make_btn(btn_row, "⌫ UNDO", self._undo, PANEL_BG, FG_DIM).pack(side="left", padx=(0, 8))
         self._make_btn(btn_row, "✕ CLEAR", self._clear, PANEL_BG, FG_DIM).pack(side="left")
 
@@ -320,6 +324,58 @@ class App(tk.Tk):
 
         except Exception as exc:
             self._show_error(f"Error: {exc}")
+    
+    def _import_image(self):
+
+        # Chọn file ảnh
+        file_path = filedialog.askopenfilename(
+            title="Select Image",
+            filetypes=[
+                ("Image Files", "*.png *.jpg *.jpeg")
+            ]
+        )
+
+        # Nếu không chọn file
+        if not file_path:
+            return
+
+        # Đọc ảnh grayscale
+        img = cv2.imread(
+            file_path,
+            cv2.IMREAD_GRAYSCALE
+        )
+
+        # Resize về chuẩn MNIST
+        img = cv2.resize(img, (28, 28))
+
+        # Threshold làm rõ nét
+        _, img = cv2.threshold(
+            img,
+            127,
+            255,
+            cv2.THRESH_BINARY
+        )
+
+        # Đảo màu
+        img = 255 - img
+
+        # Normalize
+        img = img.astype('float32') / 255.0
+
+        # Reshape
+        img = img.reshape(1, 28, 28, 1)
+
+        # Predict
+        prediction = model.predict(img)
+
+        digit = np.argmax(prediction)
+
+        confidence = np.max(prediction)
+
+        # Hiển thị kết quả
+        self._digit_var.set(str(digit))
+        self._conf_var.set(f"{confidence:.2%}")
+        self._status_var.set(f"Imported image predicted as {digit}")
 
 
 if __name__ == "__main__":
