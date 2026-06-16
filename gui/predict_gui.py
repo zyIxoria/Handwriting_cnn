@@ -325,59 +325,100 @@ class App(tk.Tk):
         except Exception as exc:
             self._show_error(f"Error: {exc}")
     
-    def _import_image(self):
 
-        # Chọn file ảnh
+    def _import_image(self):
         file_path = filedialog.askopenfilename(
             title="Select Image",
-            filetypes=[
-                ("Image Files", "*.png *.jpg *.jpeg")
-            ]
+            filetypes=[("Image Files", "*.png *.jpg *.jpeg *.webp *.bmp *.tiff"), ("All Files", "*.*")]
         )
-
-        # Nếu không chọn file
         if not file_path:
             return
 
-        # Đọc ảnh grayscale
-        img = cv2.imread(
-            file_path,
-            cv2.IMREAD_GRAYSCALE
+        img = Image.open(file_path).convert("L")
+        img = np.array(img)
+        img_gray = np.array(Image.open(file_path).convert("L"))
+
+        mean_val = np.mean(img_gray)
+        if mean_val > 127:
+            # Chữ đen nền trắng → Otsu tự tính ngưỡng tối ưu + invert
+            _, img = cv2.threshold(img_gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        else:
+            _, img = cv2.threshold(img_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            
+                # Sau bước threshold, thêm dilate để làm dày nét
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        img = cv2.dilate(img, kernel, iterations=2)
+        
+        
+        # ✅ Fix 1: Dùng THRESH_BINARY_INV để chữ = trắng, nền = đen
+        _, img = cv2.threshold(img, 127, 255, cv2.THRESH_BINARY_INV)
+
+        contours_info = cv2.findContours(img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = contours_info[0] if len(contours_info) == 2 else contours_info[1]
+
+        if len(contours) == 0:
+            self._status_var.set("No character detected")
+            return
+
+        c = max(contours, key=cv2.contourArea)
+        x, y, w, h = cv2.boundingRect(c)
+        digit = img[y:y+h, x:x+w]
+
+        size = 20
+        h2, w2 = digit.shape
+        if h2 > w2:
+            new_h, new_w = size, max(1, int(w2 * size / h2))
+        else:
+            new_w, new_h = size, max(1, int(h2 * size / w2))
+
+        digit = cv2.resize(digit, (new_w, new_h))
+
+        canvas28 = np.zeros((28, 28), dtype=np.uint8)
+        x_off = (28 - new_w) // 2
+        y_off = (28 - new_h) // 2
+        canvas28[y_off:y_off+new_h, x_off:x_off+new_w] = digit
+
+        arr = canvas28.astype("float32") / 255.0
+        arr = arr.reshape(1, 28, 28, 1)
+
+        probs = model.predict(arr, verbose=0)[0]
+        sorted_indices = np.argsort(probs)[::-1]
+        valid_indices = [idx for idx in sorted_indices if probs[idx] >= 0.01][:6]
+        if not valid_indices:
+            valid_indices = [sorted_indices[0]]
+
+        best_idx = valid_indices[0]
+        conf = float(probs[best_idx]) * 100
+
+        # ✅ Fix 2: Dùng CLASSES[] như _predict
+        self._digit_var.set(CLASSES[best_idx])
+        self._conf_var.set(f"{conf:.1f}%")
+        conf_color = SUCCESS if conf >= 80 else WARN if conf >= 50 else "#ef4444"
+        self._conf_lbl.configure(fg=conf_color)
+
+        # ✅ Fix 3: Cập nhật bars giống _predict
+        for i in range(6):
+            c_bar = self._bars[i]
+            c_bar.delete("all")
+            if i < len(valid_indices):
+                idx = valid_indices[i]
+                pct = probs[idx] * 100
+                c_bar.create_rectangle(0, 0, int(1.60 * pct), 14,
+                                    fill=ACCENT2 if i == 0 else ACCENT, outline="")
+                self._bar_pct[i].set(f"{pct:5.1f}%")
+                self._bar_lbl[i].set(CLASSES[idx])
+            else:
+                self._bar_pct[i].set("")
+                self._bar_lbl[i].set("")
+
+        self._status_var.set(
+            f"Imported: {CLASSES[best_idx]} ({conf:.1f}%) | Top-2: {CLASSES[valid_indices[1]]} ({probs[valid_indices[1]]*100:.1f}%)"
+            if len(valid_indices) >= 2 else f"Imported: {CLASSES[best_idx]} ({conf:.1f}%)"
         )
-
-        # Resize về chuẩn MNIST
-        img = cv2.resize(img, (28, 28))
-
-        # Threshold làm rõ nét
-        _, img = cv2.threshold(
-            img,
-            127,
-            255,
-            cv2.THRESH_BINARY
-        )
-
-        # Đảo màu
-        img = 255 - img
-
-        # Normalize
-        img = img.astype('float32') / 255.0
-
-        # Reshape
-        img = img.reshape(1, 28, 28, 1)
-
-        # Predict
-        prediction = model.predict(img)
-
-        digit = np.argmax(prediction)
-
-        confidence = np.max(prediction)
-
-        # Hiển thị kết quả
-        self._digit_var.set(str(digit))
-        self._conf_var.set(f"{confidence:.2%}")
-        self._status_var.set(f"Imported image predicted as {digit}")
-
-
+        
+        # Debug
+        debug_img = (arr.reshape(28, 28) * 255).astype(np.uint8)
+        Image.fromarray(debug_img).save("debug_final28.png")
 if __name__ == "__main__":
     app = App()
     app.mainloop()

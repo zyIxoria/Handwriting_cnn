@@ -5,7 +5,7 @@ from tensorflow import keras
 from tensorflow.keras import layers, models, callbacks, regularizers
 from tensorflow.keras.utils import to_categorical
 import tensorflow_datasets as tfds
-
+import matplotlib.pyplot as plt
 # Reproducibility 
 tf.random.set_seed(42)
 np.random.seed(42)
@@ -14,7 +14,6 @@ np.random.seed(42)
 print("📦 Downloading & Loading EMNIST 'ByClass' dataset...")
 print("⏳ (Lần đầu tiên sẽ mất khoảng 1-3 phút để tải ~500MB từ server Google)")
 
-# Sử dụng tensorflow-datasets thay vì thư viện emnist cũ
 dataset, info = tfds.load('emnist/byclass', 
                           split=['train', 'test'], 
                           batch_size=-1, # Tải toàn bộ vào RAM
@@ -25,6 +24,8 @@ train_images, train_labels = tfds.as_numpy(dataset[0])
 test_images, test_labels   = tfds.as_numpy(dataset[1])
 
 print(f"✅ Đã tải xong! Training: {len(train_images)} ảnh | Testing: {len(test_images)} ảnh")
+
+
 
 # Normalize & Fix Rotation 
 def fix_emnist(images):
@@ -38,6 +39,7 @@ test_images  = fix_emnist(test_images)
 # One-hot encoding cho 62 classes (0-9, A-Z, a-z)
 train_labels = to_categorical(train_labels, 62)
 test_labels  = to_categorical(test_labels,  62)
+
 # Data Augmentation
 augment = keras.Sequential([
     layers.RandomRotation(factor=0.08),
@@ -83,6 +85,11 @@ def build_model():
 
     return models.Model(inp, out)
 
+if os.path.exists("../models/emnist_cnn.h5"):
+    print("Loading existing model...")
+    model = tf.keras.models.load_model("../models/emnist_cnn.h5")
+else:
+    print("Creating new model...")
 model = build_model()
 model.summary()
 
@@ -95,7 +102,7 @@ model.compile(
 
 #  Callbacks 
 os.makedirs("../models", exist_ok=True)
-MODEL_SAVE_PATH = "../models/emnist_cnn.h5"
+MODEL_SAVE_PATH = "../models/emnist.h5"
 
 cb_list = [
     callbacks.ModelCheckpoint(MODEL_SAVE_PATH, monitor="val_accuracy", save_best_only=True, verbose=1),
@@ -107,7 +114,7 @@ cb_list = [
 print("\n🚀 Training started (This will take a bit of time)...")
 history = model.fit(
     train_images, train_labels,
-    batch_size=128, epochs=30,
+    batch_size=128, epochs=4,
     validation_data=(test_images, test_labels),
     callbacks=cb_list,
 )
@@ -116,3 +123,57 @@ history = model.fit(
 loss, accuracy = model.evaluate(test_images, test_labels, verbose=0)
 print(f"\n✅ Test Accuracy : {accuracy*100:.2f}%")
 print(f"💾 Best model saved → {MODEL_SAVE_PATH}")
+
+
+# =========================
+# Accuracy Graph
+# =========================
+
+plt.figure(figsize=(10,5))
+
+plt.plot(
+    history.history['accuracy'],
+    label='Training Accuracy'
+)
+
+plt.plot(
+    history.history['val_accuracy'],
+    label='Validation Accuracy'
+)
+
+plt.title('EMNIST CNN Accuracy')
+plt.xlabel('Epoch')
+plt.ylabel('Accuracy')
+
+plt.legend()
+
+plt.savefig("../models/emnist_accuracy.png")
+
+plt.show()
+
+
+# =========================
+# Loss Graph
+# =========================
+
+plt.figure(figsize=(10,5))
+
+plt.plot(
+    history.history['loss'],
+    label='Training Loss'
+)
+
+plt.plot(
+    history.history['val_loss'],
+    label='Validation Loss'
+)
+
+plt.title('EMNIST CNN Loss')
+plt.xlabel('Epoch')
+plt.ylabel('Loss')
+
+plt.legend()
+
+plt.savefig("../models/emnist_loss.png")
+
+plt.show()
